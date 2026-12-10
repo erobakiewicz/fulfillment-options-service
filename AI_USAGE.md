@@ -7,17 +7,21 @@
 
 ## Development Stages Using AI
 - **Phase 0 (Bootstrap & Guardrails)**: Generated repository scaffolding (`pyproject.toml`, `Makefile`, `AGENTS.md`, `.pre-commit-config.yaml`, `.github/workflows/ci.yml`).
+- **Phase 1 (Requirements Analysis & Spec-Driven Design)**: Used AI as an adversarial requirements analyst to enumerate ambiguities in the brief, then drafted `SPEC.md`, `openapi.yaml`, and `ADR.md` strictly from human-approved decisions prior to writing any application code.
 - *(Subsequent phases will be logged as each phase gate completes.)*
 
 ## Key Prompts (Summary)
 - **Workflow Planning**: Asked AI to design a phased Spec-Driven Development + strict TDD workflow with local/CI parity and explicit validation against AI test-gaming, before planning or writing application code.
 - **Phase 0 Bootstrap**: Instructed AI to initialize a standalone repository with `uv`, strict `mypy`, `ruff` (with complexity cap), `pytest` branch coverage, `AGENTS.md`, and GitHub Actions CI, then stop at the Phase 0 gate.
+- **Phase 1 Spec & ADRs**: Directed AI to surface open ambiguities (dependency failure strategy, `available=false` HTTP status, `LOCKER` quantity semantics & duplicate items, unknown `productId`), captured human architectural decisions, and generated traceable `SPEC.md` (`FR-*`/`SC-*`/`AC-*`), OpenAPI 3.1 `openapi.yaml`, and `ADR.md`.
 
 ## Verification
 - **Phase 0**: Executed `uv sync` to lock dependencies (`uv.lock`) and ran `make ci` locally (`ruff format --check`, `ruff check`, `mypy --strict`, contract check hook, `pytest --cov`). Confirmed zero errors and 100% local/CI command parity.
+- **Phase 1**: Validated `openapi.yaml` via `make contract` (`openapi-spec-validator`) and verified `make ci` remains green before any `src/` implementation begins; manually reviewed `SPEC.md` and `ADR.md` against every section of the assignment brief.
 
 ## Rejected Suggestions
-- *(To be recorded at each phase gate whenever an AI suggestion is deliberately declined.)*
+- **Phase 1 — Degraded/Partial `200 OK` on Product Capability Failure**: Considered during ambiguity analysis as an alternative for Section 4, but deliberately rejected in favor of fail-closed `503 Service Unavailable` (documented in ADR-1) to avoid promising unavailable items or illegal shipping methods (e.g., `LOCKER` for `BULKY` goods).
+- **Phase 1 — Returning `422` for `available = false` or Rejecting Duplicate Cart Lines**: Rejected in favor of `200 OK` with `processable: false` + `PRODUCT_UNAVAILABLE` reasons (treating stock unavailability as a domain outcome) and automatic quantity aggregation for duplicate `productId` lines.
 
 ## Data Security
 - No employer code, production data, customer data, tokens, or proprietary documentation were shared with AI tools.

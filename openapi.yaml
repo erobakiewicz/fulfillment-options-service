@@ -1,0 +1,306 @@
+openapi: 3.1.0
+info:
+  title: Fulfillment Options Service API
+  version: 0.1.0
+  description: >
+    Determines available order fulfillment methods (STANDARD, EXPRESS, LOCKER)
+    and structured unavailability reasons for a shopping cart.
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+
+paths:
+  /v1/fulfillment/options:
+    post:
+      operationId: evaluateFulfillmentOptions
+      summary: Return available and unavailable delivery methods (with reasons) for an order
+      parameters:
+        - name: X-Correlation-ID
+          in: header
+          required: false
+          description: >
+            Optional request correlation identifier (1-128 ASCII chars matching
+            ^[A-Za-z0-9._-]+$). If omitted or invalid, a UUIDv4 is generated.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: "^[A-Za-z0-9._-]+$"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: >
+            Optional idempotency key (1-128 non-whitespace chars). Replays cached 200 OK
+            responses for identical payloads within TTL; returns 409 on payload mismatch.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: "^\\S+$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FulfillmentOptionsRequest"
+            examples:
+              sampleCart:
+                summary: Standard multi-item cart
+                value:
+                  market: ALPHA
+                  destinationCountry: DE
+                  items:
+                    - productId: P-100
+                      quantity: 2
+                    - productId: P-200
+                      quantity: 1
+      responses:
+        "200":
+          description: Fulfillment eligibility evaluated successfully
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID echoed from request or newly generated
+              required: true
+              schema:
+                type: string
+            Idempotent-Replayed:
+              description: Present and set to "true" when served from the idempotency cache
+              required: false
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FulfillmentOptionsResponse"
+              examples:
+                partialAvailability:
+                  value:
+                    correlationId: "550e8400-e29b-41d4-a716-446655440000"
+                    processable: true
+                    availableMethods:
+                      - STANDARD
+                      - EXPRESS
+                    unavailableMethods:
+                      - method: LOCKER
+                        reasons:
+                          - code: PRODUCT_NOT_LOCKER_ELIGIBLE
+                            message: "One or more products are not eligible for locker delivery."
+                            productIds:
+                              - P-100
+        "409":
+          description: Idempotency key reused with a different request payload
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for tracing
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Request validation error or unknown productId
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for tracing
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Unexpected internal server error
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for tracing
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Upstream Product Capability API unavailable, timed out, or returned invalid data
+          headers:
+            X-Correlation-ID:
+              description: Correlation ID for tracing
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    FulfillmentMethod:
+      type: string
+      description: Supported delivery methods evaluated for each order.
+      enum:
+        - STANDARD
+        - EXPRESS
+        - LOCKER
+
+    UnavailabilityReasonCode:
+      type: string
+      enum:
+        - PRODUCT_UNAVAILABLE
+        - MARKET_NOT_ELIGIBLE
+        - PRODUCT_NOT_EXPRESS_ELIGIBLE
+        - PRODUCT_NOT_LOCKER_ELIGIBLE
+        - BULKY_PRODUCT_IN_CART
+        - LOCKER_ITEM_LIMIT_EXCEEDED
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - PRODUCT_NOT_FOUND
+        - IDEMPOTENCY_KEY_CONFLICT
+        - DEPENDENCY_TIMEOUT
+        - DEPENDENCY_ERROR
+        - DEPENDENCY_INVALID_RESPONSE
+        - INTERNAL_ERROR
+
+    CartItemRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - productId
+        - quantity
+      properties:
+        productId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^\\S(.*\\S)?$"
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 10000
+
+    FulfillmentOptionsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - market
+        - destinationCountry
+        - items
+      properties:
+        market:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: "^\\S(.*\\S)?$"
+        destinationCountry:
+          type: string
+          minLength: 2
+          maxLength: 2
+          pattern: "^[A-Za-z]{2}$"
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/CartItemRequest"
+
+    UnavailabilityReason:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/UnavailabilityReasonCode"
+        message:
+          type: string
+        productIds:
+          type: array
+          items:
+            type: string
+          description: Sorted list of product IDs responsible for this reason, when applicable.
+
+    UnavailableMethod:
+      type: object
+      additionalProperties: false
+      required:
+        - method
+        - reasons
+      properties:
+        method:
+          $ref: "#/components/schemas/FulfillmentMethod"
+        reasons:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/UnavailabilityReason"
+
+    FulfillmentOptionsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - correlationId
+        - processable
+        - availableMethods
+        - unavailableMethods
+      properties:
+        correlationId:
+          type: string
+        processable:
+          type: boolean
+        availableMethods:
+          type: array
+          items:
+            $ref: "#/components/schemas/FulfillmentMethod"
+        unavailableMethods:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnavailableMethod"
+
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - message
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - details
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - correlationId
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+        correlationId:
+          type: string
