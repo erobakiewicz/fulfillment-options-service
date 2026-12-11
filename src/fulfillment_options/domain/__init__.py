@@ -19,7 +19,11 @@ from fulfillment_options.domain.models import (
     UnavailabilityReasonCode,
     UnavailableMethod,
 )
-from fulfillment_options.domain.ports import ProductCapabilityClient
+from fulfillment_options.domain.ports import (
+    IdempotencyRecord,
+    IdempotencyStore,
+    ProductCapabilityClient,
+)
 from fulfillment_options.domain.service import FulfillmentService
 
 __all__ = [
@@ -33,6 +37,8 @@ __all__ = [
     "FulfillmentMethod",
     "FulfillmentRequest",
     "FulfillmentService",
+    "IdempotencyRecord",
+    "IdempotencyStore",
     "ProductCapability",
     "ProductCapabilityClient",
     "ProductNotFoundError",
