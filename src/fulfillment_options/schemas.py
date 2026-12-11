@@ -9,7 +9,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
-from fulfillment_options.domain.models import (
+from fulfillment_options.domain import (
     CartItem,
     FulfillmentEvaluation,
     FulfillmentMethod,
@@ -17,12 +17,10 @@ from fulfillment_options.domain.models import (
     UnavailabilityReasonCode,
 )
 
-_NON_BLANK_TRIMMED_PATTERN = r"^\S(.*\S)?$"
+_NON_BLANK_TRIMMED = r"^\S(.*\S)?$"
 
 
 class ErrorCode(StrEnum):
-    """Canonical machine-readable HTTP error codes matching openapi.yaml."""
-
     VALIDATION_ERROR = "VALIDATION_ERROR"
     PRODUCT_NOT_FOUND = "PRODUCT_NOT_FOUND"
     IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT"
@@ -33,26 +31,19 @@ class ErrorCode(StrEnum):
 
 
 class CartItemRequest(BaseModel):
-    """Single cart line item in POST /v1/fulfillment/options."""
-
     model_config = ConfigDict(extra="forbid")
 
     productId: Annotated[  # noqa: N815
         str,
-        Field(min_length=1, max_length=64, pattern=_NON_BLANK_TRIMMED_PATTERN),
+        Field(min_length=1, max_length=64, pattern=_NON_BLANK_TRIMMED),
     ]
     quantity: Annotated[StrictInt, Field(ge=1, le=10000)]
 
 
 class FulfillmentOptionsRequest(BaseModel):
-    """HTTP request payload for POST /v1/fulfillment/options."""
-
     model_config = ConfigDict(extra="forbid")
 
-    market: Annotated[
-        str,
-        Field(min_length=1, max_length=32, pattern=_NON_BLANK_TRIMMED_PATTERN),
-    ]
+    market: Annotated[str, Field(min_length=1, max_length=32, pattern=_NON_BLANK_TRIMMED)]
     destinationCountry: Annotated[  # noqa: N815
         str,
         Field(min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$"),
@@ -65,7 +56,6 @@ class FulfillmentOptionsRequest(BaseModel):
         return value.upper()
 
     def to_domain(self) -> FulfillmentRequest:
-        """Convert validated HTTP payload into an immutable domain request."""
         return FulfillmentRequest(
             market=self.market,
             destination_country=self.destinationCountry,
@@ -73,27 +63,20 @@ class FulfillmentOptionsRequest(BaseModel):
         )
 
     def canonical_hash(self) -> str:
-        """Compute a deterministic SHA-256 digest of the normalized request payload."""
-        aggregated_items: dict[str, int] = {}
+        """Compute deterministic SHA-256 hash over normalized market, country, and merged items."""
+        merged: dict[str, int] = {}
         for item in self.items:
-            aggregated_items[item.productId] = (
-                aggregated_items.get(item.productId, 0) + item.quantity
-            )
+            merged[item.productId] = merged.get(item.productId, 0) + item.quantity
         normalized = {
             "market": self.market,
             "destinationCountry": self.destinationCountry,
-            "items": [
-                {"productId": pid, "quantity": aggregated_items[pid]}
-                for pid in sorted(aggregated_items)
-            ],
+            "items": [{"productId": pid, "quantity": merged[pid]} for pid in sorted(merged)],
         }
-        encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        raw = json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
 
 
 class UnavailabilityReasonResponse(BaseModel):
-    """Serialized unavailability reason matching openapi.yaml."""
-
     model_config = ConfigDict(extra="forbid")
 
     code: UnavailabilityReasonCode
@@ -102,8 +85,6 @@ class UnavailabilityReasonResponse(BaseModel):
 
 
 class UnavailableMethodResponse(BaseModel):
-    """Serialized ineligible fulfillment method with all violated reasons."""
-
     model_config = ConfigDict(extra="forbid")
 
     method: FulfillmentMethod
@@ -111,8 +92,6 @@ class UnavailableMethodResponse(BaseModel):
 
 
 class FulfillmentOptionsResponse(BaseModel):
-    """200 OK response payload for POST /v1/fulfillment/options."""
-
     model_config = ConfigDict(extra="forbid")
 
     correlationId: str  # noqa: N815
@@ -126,7 +105,6 @@ class FulfillmentOptionsResponse(BaseModel):
         evaluation: FulfillmentEvaluation,
         correlation_id: str,
     ) -> FulfillmentOptionsResponse:
-        """Map domain evaluation result into the HTTP response contract."""
         return cls(
             correlationId=correlation_id,
             processable=evaluation.processable,
@@ -149,8 +127,6 @@ class FulfillmentOptionsResponse(BaseModel):
 
 
 class ErrorDetail(BaseModel):
-    """Field- or item-level error detail."""
-
     model_config = ConfigDict(extra="forbid")
 
     field: str | None = None
@@ -158,8 +134,6 @@ class ErrorDetail(BaseModel):
 
 
 class ErrorBody(BaseModel):
-    """Structured error body matching openapi.yaml."""
-
     model_config = ConfigDict(extra="forbid")
 
     code: ErrorCode
@@ -168,8 +142,6 @@ class ErrorBody(BaseModel):
 
 
 class ErrorResponse(BaseModel):
-    """Consistent error envelope returned for all non-2xx responses."""
-
     model_config = ConfigDict(extra="forbid")
 
     error: ErrorBody

@@ -19,10 +19,11 @@
 
 - **Status**: Accepted
 - **Context**: The brief requests clear separation between the HTTP layer, business logic, and Product Capability API integration while explicitly avoiding overly complex architecture or excessive boilerplate classes.
-- **Decision**: Organize `src/fulfillment_options/` into three small packages:
-  - `domain/`: Pure Python frozen dataclasses, enums, typed domain exceptions, business rule evaluator, and `Protocol` interfaces (`ProductCapabilityClient`, `IdempotencyStore`). Zero FastAPI/Starlette imports.
-  - `adapters/`: Fake/JSON Product Capability client (with deterministic fault injection for tests) and in-memory TTL idempotency store.
-  - `api/`: Thin FastAPI router, Pydantic v2 DTOs, exception handlers, correlation/logging middleware, and dependency wiring.
+- **Decision**: Organize `src/fulfillment_options/` into four flat, cohesive modules:
+  - `domain.py`: Pure Python frozen dataclasses, enums, typed domain exceptions, business rule evaluator, and `ProductCapabilityClient` `Protocol`. Zero FastAPI/Starlette/Pydantic imports.
+  - `adapters.py`: Fake/JSON Product Capability client (with deterministic fault injection for tests) and in-memory TTL idempotency store.
+  - `schemas.py`: Pydantic v2 HTTP request/response/error DTOs matching `openapi.yaml`.
+  - `api.py`: Thin FastAPI app factory, routes, exception handlers, correlation/logging middleware, and toggleable OpenTelemetry setup.
 - **Alternatives Considered**:
   - *Single-file FastAPI module*: Faster initially, but tightly couples HTTP schemas to domain rules and hurts test isolation.
   - *Full DDD / CQRS / Dependency Injection container*: Over-engineered for a single-endpoint stateless evaluation service.

@@ -365,14 +365,13 @@ async def test_fr6_dependency_errors_propagate_unmodified(error: Exception) -> N
 @pytest.mark.unit
 def test_nfr1_domain_layer_has_no_http_framework_imports() -> None:
     """NFR-1, AC-3: Enforce strict architectural boundary (no FastAPI/Starlette/HTTP imports)."""
-    forbidden_roots = {"fastapi", "starlette", "uvicorn", "httpx"}
-    domain_dir = Path(__file__).resolve().parents[2] / "src" / "fulfillment_options" / "domain"
+    forbidden_roots = {"fastapi", "starlette", "uvicorn", "httpx", "pydantic"}
+    domain_file = Path(__file__).resolve().parents[2] / "src" / "fulfillment_options" / "domain.py"
 
-    for py_file in sorted(domain_dir.glob("*.py")):
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert alias.name.split(".")[0] not in forbidden_roots, py_file.name
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                assert node.module.split(".")[0] not in forbidden_roots, py_file.name
+    tree = ast.parse(domain_file.read_text(encoding="utf-8"), filename=str(domain_file))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[0] not in forbidden_roots, domain_file.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert node.module.split(".")[0] not in forbidden_roots, domain_file.name

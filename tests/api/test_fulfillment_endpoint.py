@@ -290,6 +290,24 @@ async def test_sc14_invalid_input_returns_422_validation_error(
 
 
 @pytest.mark.api
+async def test_sc14_malformed_json_omits_byte_offset_field() -> None:
+    """SC-14: Malformed JSON returns 422 VALIDATION_ERROR without a fake byte-offset field."""
+    app = create_app(capability_client=JsonProductCapabilityClient())
+
+    async with _client_for(app) as client:
+        response = await client.post(
+            "/v1/fulfillment/options",
+            content=b'{"market":',
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert "field" not in body["error"]["details"][0]
+
+
+@pytest.mark.api
 async def test_nfr6_unexpected_error_returns_500_without_leaking_details() -> None:
     """NFR-6: Unhandled server exception returns generic 500 INTERNAL_ERROR without traceback."""
     client_spy = CountingCapabilityClient(error=RuntimeError("secret internal db password"))
@@ -357,12 +375,12 @@ async def test_sc10_idempotency_replay_conflict_ttl_and_no_5xx_caching() -> None
     payload_a = {
         "market": "alpha",
         "destinationCountry": "de",
-        "items": [{"productId": "P-100", "quantity": 1}],
+        "items": [{"productId": "P-100", "quantity": 1}, {"productId": "P-100", "quantity": 1}],
     }
     payload_a_normalized = {
         "market": "ALPHA",
         "destinationCountry": "DE",
-        "items": [{"productId": "P-100", "quantity": 1}],
+        "items": [{"productId": "P-100", "quantity": 2}],
     }
     payload_b = {
         "market": "ALPHA",
@@ -385,10 +403,12 @@ async def test_sc10_idempotency_replay_conflict_ttl_and_no_5xx_caching() -> None
         replay = await client.post(
             "/v1/fulfillment/options",
             json=payload_a_normalized,
-            headers={"Idempotency-Key": "idem-key-1"},
+            headers={"Idempotency-Key": "idem-key-1", "X-Correlation-ID": "replay-corr-2"},
         )
         assert replay.status_code == 200
         assert replay.headers["Idempotent-Replayed"] == "true"
+        assert replay.headers["X-Correlation-ID"] == "replay-corr-2"
+        assert replay.json()["correlationId"] == "replay-corr-2"
         assert replay.json()["availableMethods"] == first.json()["availableMethods"]
         assert spy.call_count == 1
 

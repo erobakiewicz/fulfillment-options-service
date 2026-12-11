@@ -2,9 +2,7 @@ openapi: 3.1.0
 info:
   title: Fulfillment Options Service API
   version: 0.1.0
-  description: >
-    Determines available order fulfillment methods (STANDARD, EXPRESS, LOCKER)
-    and structured unavailability reasons for a shopping cart.
+  description: Determines available order fulfillment methods (STANDARD, EXPRESS, LOCKER) and unavailability reasons.
 
 servers:
   - url: http://localhost:8000
@@ -14,14 +12,12 @@ paths:
   /v1/fulfillment/options:
     post:
       operationId: evaluateFulfillmentOptions
-      summary: Return available and unavailable delivery methods (with reasons) for an order
+      summary: Evaluate available and unavailable delivery methods for a shopping cart
       parameters:
         - name: X-Correlation-ID
           in: header
           required: false
-          description: >
-            Optional request correlation identifier (1-128 ASCII chars matching
-            ^[A-Za-z0-9._-]+$). If omitted or invalid, a UUIDv4 is generated.
+          description: Optional correlation ID (UUIDv4 generated if omitted or invalid).
           schema:
             type: string
             minLength: 1
@@ -30,9 +26,7 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: >
-            Optional idempotency key (1-128 non-whitespace chars). Replays cached 200 OK
-            responses for identical payloads within TTL; returns 409 on payload mismatch.
+          description: Optional key caching 200 OK responses per normalized payload within TTL (409 on conflict).
           schema:
             type: string
             minLength: 1
@@ -44,26 +38,20 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/FulfillmentOptionsRequest"
-            examples:
-              sampleCart:
-                summary: Standard multi-item cart
-                value:
-                  market: ALPHA
-                  destinationCountry: DE
-                  items:
-                    - productId: P-100
-                      quantity: 2
-                    - productId: P-200
-                      quantity: 1
+            example:
+              market: ALPHA
+              destinationCountry: DE
+              items:
+                - productId: P-100
+                  quantity: 2
+                - productId: P-200
+                  quantity: 1
       responses:
         "200":
-          description: Fulfillment eligibility evaluated successfully
+          description: Fulfillment eligibility evaluated
           headers:
             X-Correlation-ID:
-              description: Correlation ID echoed from request or newly generated
-              required: true
-              schema:
-                type: string
+              $ref: "#/components/headers/CorrelationId"
             Idempotent-Replayed:
               description: Present and set to "true" when served from the idempotency cache
               required: false
@@ -74,29 +62,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FulfillmentOptionsResponse"
-              examples:
-                partialAvailability:
-                  value:
-                    correlationId: "550e8400-e29b-41d4-a716-446655440000"
-                    processable: true
-                    availableMethods:
-                      - STANDARD
-                      - EXPRESS
-                    unavailableMethods:
-                      - method: LOCKER
-                        reasons:
-                          - code: PRODUCT_NOT_LOCKER_ELIGIBLE
-                            message: "One or more products are not eligible for locker delivery."
-                            productIds:
-                              - P-100
+              example:
+                correlationId: "550e8400-e29b-41d4-a716-446655440000"
+                processable: true
+                availableMethods: [STANDARD, EXPRESS]
+                unavailableMethods:
+                  - method: LOCKER
+                    reasons:
+                      - code: PRODUCT_NOT_LOCKER_ELIGIBLE
+                        message: "One or more products are not eligible for locker delivery."
+                        productIds: [P-100]
         "409":
           description: Idempotency key reused with a different request payload
           headers:
             X-Correlation-ID:
-              description: Correlation ID for tracing
-              required: true
-              schema:
-                type: string
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
@@ -105,10 +85,7 @@ paths:
           description: Request validation error or unknown productId
           headers:
             X-Correlation-ID:
-              description: Correlation ID for tracing
-              required: true
-              schema:
-                type: string
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
@@ -117,10 +94,7 @@ paths:
           description: Unexpected internal server error
           headers:
             X-Correlation-ID:
-              description: Correlation ID for tracing
-              required: true
-              schema:
-                type: string
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
@@ -129,24 +103,24 @@ paths:
           description: Upstream Product Capability API unavailable, timed out, or returned invalid data
           headers:
             X-Correlation-ID:
-              description: Correlation ID for tracing
-              required: true
-              schema:
-                type: string
+              $ref: "#/components/headers/CorrelationId"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
 components:
+  headers:
+    CorrelationId:
+      description: Request correlation ID echoed from X-Correlation-ID or newly generated
+      required: true
+      schema:
+        type: string
+
   schemas:
     FulfillmentMethod:
       type: string
-      description: Supported delivery methods evaluated for each order.
-      enum:
-        - STANDARD
-        - EXPRESS
-        - LOCKER
+      enum: [STANDARD, EXPRESS, LOCKER]
 
     UnavailabilityReasonCode:
       type: string
@@ -172,9 +146,7 @@ components:
     CartItemRequest:
       type: object
       additionalProperties: false
-      required:
-        - productId
-        - quantity
+      required: [productId, quantity]
       properties:
         productId:
           type: string
@@ -189,10 +161,7 @@ components:
     FulfillmentOptionsRequest:
       type: object
       additionalProperties: false
-      required:
-        - market
-        - destinationCountry
-        - items
+      required: [market, destinationCountry, items]
       properties:
         market:
           type: string
@@ -214,9 +183,7 @@ components:
     UnavailabilityReason:
       type: object
       additionalProperties: false
-      required:
-        - code
-        - message
+      required: [code, message]
       properties:
         code:
           $ref: "#/components/schemas/UnavailabilityReasonCode"
@@ -226,14 +193,11 @@ components:
           type: array
           items:
             type: string
-          description: Sorted list of product IDs responsible for this reason, when applicable.
 
     UnavailableMethod:
       type: object
       additionalProperties: false
-      required:
-        - method
-        - reasons
+      required: [method, reasons]
       properties:
         method:
           $ref: "#/components/schemas/FulfillmentMethod"
@@ -246,11 +210,7 @@ components:
     FulfillmentOptionsResponse:
       type: object
       additionalProperties: false
-      required:
-        - correlationId
-        - processable
-        - availableMethods
-        - unavailableMethods
+      required: [correlationId, processable, availableMethods, unavailableMethods]
       properties:
         correlationId:
           type: string
@@ -268,8 +228,7 @@ components:
     ErrorDetail:
       type: object
       additionalProperties: false
-      required:
-        - message
+      required: [message]
       properties:
         field:
           type: string
@@ -279,10 +238,7 @@ components:
     ErrorBody:
       type: object
       additionalProperties: false
-      required:
-        - code
-        - message
-        - details
+      required: [code, message, details]
       properties:
         code:
           $ref: "#/components/schemas/ErrorCode"
@@ -296,9 +252,7 @@ components:
     ErrorResponse:
       type: object
       additionalProperties: false
-      required:
-        - error
-        - correlationId
+      required: [error, correlationId]
       properties:
         error:
           $ref: "#/components/schemas/ErrorBody"

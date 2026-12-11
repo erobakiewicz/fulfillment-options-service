@@ -1,9 +1,11 @@
-"""FastAPI application factory, routing, middleware, and error handlers."""
+"""FastAPI application factory, routing, middleware, error handlers, and observability."""
 
 from __future__ import annotations
 
+import os
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 
 import structlog
@@ -11,16 +13,31 @@ from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
-from opentelemetry.sdk.trace.export import SpanExporter
-
-from fulfillment_options.adapters import InMemoryIdempotencyStore, JsonProductCapabilityClient
-from fulfillment_options.api.observability import (
-    CORRELATION_ID_HEADER,
-    configure_logging,
-    configure_tracing,
-    resolve_correlation_id,
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    ConsoleSpanExporter,
+    SimpleSpanProcessor,
+    SpanExporter,
 )
-from fulfillment_options.api.schemas import (
+
+from fulfillment_options.adapters import (
+    IdempotencyRecord,
+    InMemoryIdempotencyStore,
+    JsonProductCapabilityClient,
+)
+from fulfillment_options.domain import (
+    DependencyError,
+    DependencyInvalidResponseError,
+    DependencyTechnicalError,
+    DependencyTimeoutError,
+    FulfillmentService,
+    ProductCapabilityClient,
+    ProductNotFoundError,
+)
+from fulfillment_options.schemas import (
     ErrorBody,
     ErrorCode,
     ErrorDetail,
@@ -28,26 +45,72 @@ from fulfillment_options.api.schemas import (
     FulfillmentOptionsRequest,
     FulfillmentOptionsResponse,
 )
-from fulfillment_options.domain import (
-    DependencyInvalidResponseError,
-    DependencyTechnicalError,
-    DependencyTimeoutError,
-    FulfillmentService,
-    IdempotencyRecord,
-    IdempotencyStore,
-    ProductCapabilityClient,
-    ProductNotFoundError,
-)
 
+CORRELATION_ID_HEADER = "X-Correlation-ID"
+_CORRELATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _IDEMPOTENCY_KEY_PATTERN = re.compile(r"^\S{1,128}$")
+_DEPENDENCY_ERRORS: dict[type[DependencyError], tuple[ErrorCode, str]] = {
+    DependencyTimeoutError: (
+        ErrorCode.DEPENDENCY_TIMEOUT,
+        "Product Capability API request timed out.",
+    ),
+    DependencyTechnicalError: (
+        ErrorCode.DEPENDENCY_ERROR,
+        "Product Capability API returned a technical error.",
+    ),
+    DependencyInvalidResponseError: (
+        ErrorCode.DEPENDENCY_INVALID_RESPONSE,
+        "Product Capability API returned an invalid response.",
+    ),
+}
+
 _logger = structlog.get_logger(__name__)
+_logging_configured = False
 
 
-def _get_correlation_id(request: Request) -> str:
-    correlation_id = getattr(request.state, "correlation_id", None)
-    if isinstance(correlation_id, str):
-        return correlation_id
-    return resolve_correlation_id(request.headers.get(CORRELATION_ID_HEADER))
+def resolve_correlation_id(raw_value: str | None) -> str:
+    """Return validated X-Correlation-ID header or a fresh UUIDv4."""
+    if raw_value is not None and _CORRELATION_ID_PATTERN.fullmatch(raw_value):
+        return raw_value
+    return str(uuid.uuid4())
+
+
+def configure_logging() -> None:
+    """Configure structlog once for JSON output with contextvars propagation."""
+    global _logging_configured
+    if _logging_configured:
+        return
+    structlog.configure(
+        processors=[
+            structlog.contextvars.merge_contextvars,
+            structlog.processors.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso", utc=True),
+            structlog.processors.format_exc_info,
+            structlog.processors.JSONRenderer(),
+        ],
+        logger_factory=structlog.PrintLoggerFactory(),
+        cache_logger_on_first_use=False,
+    )
+    _logging_configured = True
+
+
+def configure_tracing(
+    fastapi_app: FastAPI,
+    *,
+    span_exporter: SpanExporter | None = None,
+) -> None:
+    """Instrument FastAPI with OpenTelemetry when enabled via exporter arg or OTEL_EXPORTER."""
+    processor: SpanProcessor
+    if span_exporter is not None:
+        processor = SimpleSpanProcessor(span_exporter)
+    elif os.getenv("OTEL_EXPORTER", "none").lower() == "console":
+        processor = BatchSpanProcessor(ConsoleSpanExporter())
+    else:
+        return
+
+    provider = TracerProvider(resource=Resource.create({"service.name": "fulfillment-options"}))
+    provider.add_span_processor(processor)
+    FastAPIInstrumentor.instrument_app(fastapi_app, tracer_provider=provider)
 
 
 def _error_response(
@@ -77,19 +140,18 @@ def _register_exception_handlers(fastapi_app: FastAPI) -> None:
     ) -> JSONResponse:
         details: list[ErrorDetail] = []
         for err in exc.errors():
-            loc = err["loc"]
-            field_parts = loc[1:] if loc and loc[0] == "body" else loc
-            details.append(
-                ErrorDetail(
-                    field=".".join(str(part) for part in field_parts) or None,
-                    message=str(err["msg"]),
-                )
-            )
+            if err.get("type") == "json_invalid":
+                field: str | None = None
+            else:
+                loc = err["loc"]
+                parts = loc[1:] if loc and loc[0] == "body" else loc
+                field = ".".join(str(part) for part in parts) or None
+            details.append(ErrorDetail(field=field, message=str(err["msg"])))
         return _error_response(
             status_code=422,
             code=ErrorCode.VALIDATION_ERROR,
             message="Invalid request payload.",
-            correlation_id=_get_correlation_id(request),
+            correlation_id=str(request.state.correlation_id),
             details=details,
         )
 
@@ -98,66 +160,44 @@ def _register_exception_handlers(fastapi_app: FastAPI) -> None:
         request: Request,
         exc: ProductNotFoundError,
     ) -> JSONResponse:
-        details = [
-            ErrorDetail(field="items", message=f"Product '{pid}' was not found.")
-            for pid in exc.missing_product_ids
-        ]
         return _error_response(
             status_code=422,
             code=ErrorCode.PRODUCT_NOT_FOUND,
             message="One or more requested products were not found.",
-            correlation_id=_get_correlation_id(request),
-            details=details,
+            correlation_id=str(request.state.correlation_id),
+            details=[
+                ErrorDetail(field="items", message=f"Product '{pid}' was not found.")
+                for pid in exc.missing_product_ids
+            ],
         )
 
-    @fastapi_app.exception_handler(DependencyTimeoutError)
-    async def handle_dependency_timeout(
+    @fastapi_app.exception_handler(DependencyError)
+    async def handle_dependency_error(
         request: Request,
-        _exc: DependencyTimeoutError,
+        exc: DependencyError,
     ) -> JSONResponse:
-        return _error_response(
-            status_code=503,
-            code=ErrorCode.DEPENDENCY_TIMEOUT,
-            message="Product Capability API request timed out.",
-            correlation_id=_get_correlation_id(request),
+        code, message = _DEPENDENCY_ERRORS.get(
+            type(exc),
+            (ErrorCode.DEPENDENCY_ERROR, "Product Capability API returned a technical error."),
         )
-
-    @fastapi_app.exception_handler(DependencyTechnicalError)
-    async def handle_dependency_technical(
-        request: Request,
-        _exc: DependencyTechnicalError,
-    ) -> JSONResponse:
         return _error_response(
             status_code=503,
-            code=ErrorCode.DEPENDENCY_ERROR,
-            message="Product Capability API returned a technical error.",
-            correlation_id=_get_correlation_id(request),
-        )
-
-    @fastapi_app.exception_handler(DependencyInvalidResponseError)
-    async def handle_dependency_invalid(
-        request: Request,
-        _exc: DependencyInvalidResponseError,
-    ) -> JSONResponse:
-        return _error_response(
-            status_code=503,
-            code=ErrorCode.DEPENDENCY_INVALID_RESPONSE,
-            message="Product Capability API returned an invalid response.",
-            correlation_id=_get_correlation_id(request),
+            code=code,
+            message=message,
+            correlation_id=str(request.state.correlation_id),
         )
 
 
 def create_app(
     *,
     capability_client: ProductCapabilityClient | None = None,
-    idempotency_store: IdempotencyStore | None = None,
+    idempotency_store: InMemoryIdempotencyStore | None = None,
     span_exporter: SpanExporter | None = None,
 ) -> FastAPI:
     """Create and wire the FastAPI application instance."""
     configure_logging()
-    client = capability_client or JsonProductCapabilityClient()
+    service = FulfillmentService(capability_client or JsonProductCapabilityClient())
     store = idempotency_store or InMemoryIdempotencyStore()
-    service = FulfillmentService(client)
 
     fastapi_app = FastAPI(title="Fulfillment Options Service", version="0.1.0")
     _register_exception_handlers(fastapi_app)
@@ -171,14 +211,14 @@ def create_app(
         request.state.correlation_id = correlation_id
         trace.get_current_span().set_attribute("correlation.id", correlation_id)
 
-        request_logger = _logger.bind(correlation_id=correlation_id)
         started = time.perf_counter()
         with structlog.contextvars.bound_contextvars(correlation_id=correlation_id):
             try:
                 response = await call_next(request)
             except Exception:
-                request_logger.exception(
+                _logger.exception(
                     "unhandled_request_error",
+                    correlation_id=correlation_id,
                     method=request.method,
                     path=request.url.path,
                 )
@@ -189,14 +229,14 @@ def create_app(
                     correlation_id=correlation_id,
                 )
 
-            duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
             response.headers[CORRELATION_ID_HEADER] = correlation_id
-            request_logger.info(
+            _logger.info(
                 "http_request_completed",
+                correlation_id=correlation_id,
                 method=request.method,
                 path=request.url.path,
                 status_code=response.status_code,
-                duration_ms=duration_ms,
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 3),
             )
             return response
 
@@ -221,7 +261,7 @@ def create_app(
         _x_correlation_id: str | None = Header(default=None, alias=CORRELATION_ID_HEADER),
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> JSONResponse:
-        correlation_id = _get_correlation_id(request)
+        correlation_id = str(request.state.correlation_id)
         request_hash: str | None = None
 
         if idempotency_key is not None:
@@ -255,25 +295,18 @@ def create_app(
                 )
 
         evaluation = await service.evaluate(payload.to_domain())
-        response_body = FulfillmentOptionsResponse.from_domain(
-            evaluation,
-            correlation_id,
-        ).model_dump(mode="json", exclude_none=True)
+        body = FulfillmentOptionsResponse.from_domain(evaluation, correlation_id).model_dump(
+            mode="json",
+            exclude_none=True,
+        )
 
         if idempotency_key is not None and request_hash is not None:
             store.put(
                 idempotency_key,
-                IdempotencyRecord(
-                    request_hash=request_hash,
-                    status_code=200,
-                    body=response_body,
-                ),
+                IdempotencyRecord(request_hash=request_hash, status_code=200, body=body),
             )
 
-        return JSONResponse(status_code=200, content=response_body)
+        return JSONResponse(status_code=200, content=body)
 
     configure_tracing(fastapi_app, span_exporter=span_exporter)
     return fastapi_app
-
-
-app = create_app()

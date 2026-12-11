@@ -29,7 +29,7 @@ make docker-run  # exposes http://127.0.0.1:8000 with /health HEALTHCHECK
 
 ## Example Requests
 
-The bundled offline Product Capability catalog (`src/fulfillment_options/adapters/product_catalog.json`) contains five deterministic SKUs:
+The bundled offline Product Capability catalog (`src/fulfillment_options/product_catalog.json`) contains five deterministic SKUs:
 
 | `productId` | `available` | `expressEligible` | `lockerEligible` | `shippingClass` |
 | --- | :---: | :---: | :---: | --- |
@@ -117,23 +117,15 @@ OTEL_EXPORTER=console make run
 
 ## Architecture Overview
 
-Lightweight three-layer hexagonal structure (`api` -> `domain` <- `adapters`) with zero framework imports inside `domain/` (enforced by an AST unit test):
+Lightweight layered structure (`api` -> `domain` <- `adapters`) kept flat across 4 cohesive modules with zero framework imports inside `domain.py` (enforced by an AST unit test):
 
 ```text
 src/fulfillment_options/
-├── domain/                    # Pure Python business logic (no FastAPI/HTTP imports)
-│   ├── models.py              # Frozen dataclasses & StrEnums (FulfillmentMethod, UnavailabilityReasonCode, ...)
-│   ├── exceptions.py          # Typed domain & dependency failure exceptions
-│   ├── ports.py               # Protocol interfaces: ProductCapabilityClient, IdempotencyStore
-│   └── service.py             # FulfillmentService: duplicate aggregation & rule evaluation
-├── adapters/                  # External dependency implementations (swappable via Protocols)
-│   ├── product_capability.py  # Offline JSON Product Capability client + deterministic FaultMode
-│   ├── product_catalog.json   # Local fixture catalog (P-100..P-500)
-│   └── idempotency.py         # Bounded LRU + TTL in-memory IdempotencyStore
-└── api/                       # Thin HTTP transport boundary
-    ├── schemas.py             # Pydantic v2 DTOs (extra="forbid", strict int, canonical hash)
-    ├── observability.py       # Safe X-Correlation-ID, structlog JSON logs, toggleable OTel
-    └── app.py                 # FastAPI app factory, middleware, error handlers, routes
+├── domain.py             # Pure Python models, exceptions, ProductCapabilityClient Protocol, rules
+├── adapters.py           # Offline JSON Product Capability client (+ FaultMode) & LRU+TTL idempotency store
+├── product_catalog.json  # Local fixture catalog (P-100..P-500)
+├── schemas.py            # Pydantic v2 HTTP DTOs (extra="forbid", strict int, canonical hash)
+└── api.py                # FastAPI app factory, middleware, error handlers, structlog & OTel wiring
 ```
 
 ---

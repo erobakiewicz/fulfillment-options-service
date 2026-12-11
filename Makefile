@@ -17,7 +17,7 @@ install:
 	uv sync
 
 run:
-	uv run uvicorn fulfillment_options.api.app:app --reload --host 127.0.0.1 --port 8000
+	uv run uvicorn --factory fulfillment_options.api:create_app --reload --host 127.0.0.1 --port 8000
 
 lint:
 	uv run ruff format --check .

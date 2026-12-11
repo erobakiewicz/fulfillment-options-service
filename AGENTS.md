@@ -14,10 +14,10 @@ This file defines non-negotiable engineering and workflow constraints for any AI
 
 ## 3. Architecture & Python Standards
 - Python 3.11+ (project pins 3.12), strict static typing (`mypy --strict`), and `ruff` linting with McCabe complexity <= 10.
-- Keep layers cleanly separated:
-  - `src/fulfillment_options/domain/`: Pure Python business logic, domain models, and `Protocol` interfaces. **Zero** imports from `fastapi`, `starlette`, or HTTP transport packages.
-  - `src/fulfillment_options/adapters/`: External integration adapters (fake/JSON Product Capability client, in-memory idempotency store).
-  - `src/fulfillment_options/api/`: Thin FastAPI routers, request/response schemas, middleware, and error mapping.
+- Keep layers cleanly separated across flat, cohesive modules:
+  - `src/fulfillment_options/domain.py`: Pure Python business logic, domain models, and `ProductCapabilityClient` `Protocol`. **Zero** imports from `fastapi`, `starlette`, `pydantic`, or HTTP transport packages.
+  - `src/fulfillment_options/adapters.py`: External integration adapters (fake/JSON Product Capability client, in-memory idempotency store).
+  - `src/fulfillment_options/schemas.py` & `src/fulfillment_options/api.py`: Thin FastAPI routes, Pydantic DTOs, middleware, error mapping, and observability wiring.
 - Prefer simple, readable, cohesive modules over unnecessary abstraction layers.
 
 ## 4. Security & External Calls

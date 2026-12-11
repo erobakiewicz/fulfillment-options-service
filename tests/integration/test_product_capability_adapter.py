@@ -11,6 +11,8 @@ import pytest
 from fulfillment_options.adapters import (
     DEFAULT_CATALOG_PATH,
     FaultMode,
+    IdempotencyRecord,
+    InMemoryIdempotencyStore,
     JsonProductCapabilityClient,
 )
 from fulfillment_options.domain import (
@@ -247,18 +249,32 @@ async def test_sc13_non_utf8_catalog_raises_invalid_response_error(tmp_path: Pat
 
 
 @pytest.mark.integration
+def test_idempotency_store_evicts_least_recently_used_entry() -> None:
+    """Bounded LRU cap drops the least-recently-used key when max_entries is exceeded."""
+    store = InMemoryIdempotencyStore(max_entries=2)
+    rec = IdempotencyRecord(request_hash="h", status_code=200, body={})
+    store.put("k1", rec)
+    store.put("k2", rec)
+    assert store.get("k1") is not None  # mark k1 most-recently-used
+    store.put("k3", rec)
+
+    assert store.get("k2") is None
+    assert store.get("k1") is not None
+    assert store.get("k3") is not None
+
+
+@pytest.mark.integration
 def test_nfr1_adapter_layer_has_no_http_framework_imports() -> None:
     """NFR-1: Adapters remain decoupled from FastAPI/Starlette transport layer."""
     forbidden_roots = {"fastapi", "starlette", "uvicorn", "httpx", "requests", "urllib"}
-    adapters_dir = Path(__file__).resolve().parents[2] / "src" / "fulfillment_options" / "adapters"
-    py_files = sorted(adapters_dir.rglob("*.py"))
-    assert py_files
+    adapter_file = (
+        Path(__file__).resolve().parents[2] / "src" / "fulfillment_options" / "adapters.py"
+    )
 
-    for py_file in py_files:
-        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert alias.name.split(".")[0] not in forbidden_roots, py_file.name
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                assert node.module.split(".")[0] not in forbidden_roots, py_file.name
+    tree = ast.parse(adapter_file.read_text(encoding="utf-8"), filename=str(adapter_file))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[0] not in forbidden_roots, adapter_file.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert node.module.split(".")[0] not in forbidden_roots, adapter_file.name
