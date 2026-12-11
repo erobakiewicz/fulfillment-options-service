@@ -1,0 +1,253 @@
+"""Integration tests for JsonProductCapabilityClient and domain wiring (Phase 3 — TDD Red)."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+
+from fulfillment_options.adapters import (
+    DEFAULT_CATALOG_PATH,
+    FaultMode,
+    JsonProductCapabilityClient,
+)
+from fulfillment_options.domain import (
+    CartItem,
+    DependencyInvalidResponseError,
+    DependencyTechnicalError,
+    DependencyTimeoutError,
+    FulfillmentMethod,
+    FulfillmentRequest,
+    FulfillmentService,
+    ProductCapabilityClient,
+    ProductNotFoundError,
+    ShippingClass,
+    UnavailabilityReasonCode,
+)
+
+
+@pytest.mark.integration
+async def test_fr4_loads_capabilities_from_default_json_catalog() -> None:
+    """FR-4: Adapter loads and maps valid camelCase JSON records into ProductCapability models."""
+    client: ProductCapabilityClient = JsonProductCapabilityClient()
+
+    result = await client.get_capabilities(["P-100", "P-400"])
+
+    assert set(result.keys()) == {"P-100", "P-400"}
+    assert result["P-100"].product_id == "P-100"
+    assert result["P-100"].available is True
+    assert result["P-100"].express_eligible is True
+    assert result["P-100"].locker_eligible is False
+    assert result["P-100"].shipping_class is ShippingClass.STANDARD
+
+    assert result["P-400"].product_id == "P-400"
+    assert result["P-400"].shipping_class is ShippingClass.BULKY
+
+
+@pytest.mark.integration
+async def test_fr5_missing_product_is_omitted_from_adapter_result() -> None:
+    """FR-5, SC-8: Unknown product IDs are omitted so domain raises ProductNotFoundError."""
+    client = JsonProductCapabilityClient(DEFAULT_CATALOG_PATH)
+
+    result = await client.get_capabilities(["P-100", "P-999"])
+
+    assert list(result.keys()) == ["P-100"]
+
+
+@pytest.mark.integration
+async def test_sc11_fault_mode_timeout_raises_dependency_timeout_error() -> None:
+    """SC-11, FR-6: Deterministic TIMEOUT fault translates to DependencyTimeoutError."""
+    client = JsonProductCapabilityClient(fault_mode=FaultMode.TIMEOUT)
+
+    with pytest.raises(DependencyTimeoutError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_sc11_exceeded_timeout_budget_raises_dependency_timeout_error() -> None:
+    """SC-11, FR-6: Latency exceeding timeout_seconds raises DependencyTimeoutError."""
+    client = JsonProductCapabilityClient(
+        timeout_seconds=0.01,
+        simulated_delay_seconds=0.1,
+    )
+
+    with pytest.raises(DependencyTimeoutError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_sc12_fault_mode_technical_error_raises_dependency_technical_error() -> None:
+    """SC-12, FR-6: Deterministic TECHNICAL_ERROR fault translates to DependencyTechnicalError."""
+    client = JsonProductCapabilityClient(fault_mode=FaultMode.TECHNICAL_ERROR)
+
+    with pytest.raises(DependencyTechnicalError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_sc12_unreadable_catalog_file_raises_dependency_technical_error(
+    tmp_path: Path,
+) -> None:
+    """SC-12, FR-6: Missing/unreadable catalog file translates to DependencyTechnicalError."""
+    client = JsonProductCapabilityClient(catalog_path=tmp_path / "does_not_exist.json")
+
+    with pytest.raises(DependencyTechnicalError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_sc13_fault_mode_invalid_response_raises_invalid_response_error() -> None:
+    """SC-13, FR-6: Deterministic INVALID_RESPONSE fault raises DependencyInvalidResponseError."""
+    client = JsonProductCapabilityClient(fault_mode=FaultMode.INVALID_RESPONSE)
+
+    with pytest.raises(DependencyInvalidResponseError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_sc13_malformed_json_raises_invalid_response_error(tmp_path: Path) -> None:
+    """SC-13, FR-6: Syntax-broken JSON payload translates to DependencyInvalidResponseError."""
+    broken_file = tmp_path / "broken.json"
+    broken_file.write_text("{not valid json", encoding="utf-8")
+    client = JsonProductCapabilityClient(catalog_path=broken_file)
+
+    with pytest.raises(DependencyInvalidResponseError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"not": "a list"},
+        [
+            {
+                "productId": "P-100",
+                "available": True,
+                "expressEligible": True,
+                # missing lockerEligible
+                "shippingClass": "STANDARD",
+            }
+        ],
+        [
+            {
+                "productId": "P-100",
+                "available": "true",  # strict bool required, no string coercion
+                "expressEligible": True,
+                "lockerEligible": True,
+                "shippingClass": "STANDARD",
+            }
+        ],
+        [
+            {
+                "productId": "P-100",
+                "available": 1,  # strict bool required, no int coercion
+                "expressEligible": True,
+                "lockerEligible": True,
+                "shippingClass": "STANDARD",
+            }
+        ],
+        [
+            {
+                "productId": "P-100",
+                "available": True,
+                "expressEligible": True,
+                "lockerEligible": True,
+                "shippingClass": "OVERSIZED",  # unknown shippingClass
+            }
+        ],
+        [
+            {
+                "productId": "",
+                "available": True,
+                "expressEligible": True,
+                "lockerEligible": True,
+                "shippingClass": "STANDARD",
+            }
+        ],
+        ["not-an-object"],
+    ],
+)
+async def test_sc13_invalid_schema_payload_raises_invalid_response_error(
+    tmp_path: Path,
+    payload: object,
+) -> None:
+    """SC-13, FR-6: Malformed or wrongly typed upstream records fail closed."""
+    bad_file = tmp_path / "invalid_schema.json"
+    bad_file.write_text(json.dumps(payload), encoding="utf-8")
+    client = JsonProductCapabilityClient(catalog_path=bad_file)
+
+    with pytest.raises(DependencyInvalidResponseError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
+async def test_service_wired_with_json_adapter_evaluates_cart_and_errors() -> None:
+    """End-to-end domain + adapter wiring across happy path, unavailable, bulky, and missing SKU."""
+    service = FulfillmentService(JsonProductCapabilityClient())
+
+    ok_result = await service.evaluate(
+        FulfillmentRequest(
+            market="ALPHA",
+            destination_country="DE",
+            items=(CartItem("P-200", 2),),
+        )
+    )
+    assert ok_result.processable is True
+    assert ok_result.available_methods == (
+        FulfillmentMethod.STANDARD,
+        FulfillmentMethod.EXPRESS,
+        FulfillmentMethod.LOCKER,
+    )
+
+    unavailable_result = await service.evaluate(
+        FulfillmentRequest(
+            market="ALPHA",
+            destination_country="DE",
+            items=(CartItem("P-300", 1),),
+        )
+    )
+    assert unavailable_result.processable is False
+    assert unavailable_result.available_methods == ()
+
+    bulky_result = await service.evaluate(
+        FulfillmentRequest(
+            market="ALPHA",
+            destination_country="DE",
+            items=(CartItem("P-400", 1),),
+        )
+    )
+    assert bulky_result.available_methods == (FulfillmentMethod.STANDARD, FulfillmentMethod.EXPRESS)
+    assert bulky_result.unavailable_methods[0].reasons[0].code is (
+        UnavailabilityReasonCode.BULKY_PRODUCT_IN_CART
+    )
+
+    with pytest.raises(ProductNotFoundError) as exc_info:
+        await service.evaluate(
+            FulfillmentRequest(
+                market="ALPHA",
+                destination_country="DE",
+                items=(CartItem("P-UNKNOWN", 1),),
+            )
+        )
+    assert exc_info.value.missing_product_ids == ("P-UNKNOWN",)
+
+
+@pytest.mark.integration
+def test_nfr1_adapter_layer_has_no_http_framework_imports() -> None:
+    """NFR-1: Adapters remain decoupled from FastAPI/Starlette transport layer."""
+    forbidden_roots = {"fastapi", "starlette", "uvicorn", "httpx", "requests", "urllib"}
+    adapters_dir = Path(__file__).resolve().parents[2] / "src" / "fulfillment_options" / "adapters"
+    py_files = sorted(adapters_dir.rglob("*.py"))
+    assert py_files
+
+    for py_file in py_files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".")[0] not in forbidden_roots, py_file.name
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module.split(".")[0] not in forbidden_roots, py_file.name

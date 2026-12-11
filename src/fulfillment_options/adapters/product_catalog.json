@@ -1,0 +1,37 @@
+[
+  {
+    "productId": "P-100",
+    "available": true,
+    "expressEligible": true,
+    "lockerEligible": false,
+    "shippingClass": "STANDARD"
+  },
+  {
+    "productId": "P-200",
+    "available": true,
+    "expressEligible": true,
+    "lockerEligible": true,
+    "shippingClass": "STANDARD"
+  },
+  {
+    "productId": "P-300",
+    "available": false,
+    "expressEligible": true,
+    "lockerEligible": true,
+    "shippingClass": "STANDARD"
+  },
+  {
+    "productId": "P-400",
+    "available": true,
+    "expressEligible": true,
+    "lockerEligible": true,
+    "shippingClass": "BULKY"
+  },
+  {
+    "productId": "P-500",
+    "available": true,
+    "expressEligible": false,
+    "lockerEligible": true,
+    "shippingClass": "STANDARD"
+  }
+]
