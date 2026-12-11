@@ -236,6 +236,17 @@ async def test_service_wired_with_json_adapter_evaluates_cart_and_errors() -> No
 
 
 @pytest.mark.integration
+async def test_sc13_non_utf8_catalog_raises_invalid_response_error(tmp_path: Path) -> None:
+    """SC-13 / FR-6: Corrupt non-UTF-8 bytes map to DependencyInvalidResponseError (fail-closed)."""
+    corrupt_catalog = tmp_path / "corrupt_bytes.json"
+    corrupt_catalog.write_bytes(b"\xff\xfe\x00\x80")
+    client = JsonProductCapabilityClient(catalog_path=corrupt_catalog)
+
+    with pytest.raises(DependencyInvalidResponseError):
+        await client.get_capabilities(["P-100"])
+
+
+@pytest.mark.integration
 def test_nfr1_adapter_layer_has_no_http_framework_imports() -> None:
     """NFR-1: Adapters remain decoupled from FastAPI/Starlette transport layer."""
     forbidden_roots = {"fastapi", "starlette", "uvicorn", "httpx", "requests", "urllib"}

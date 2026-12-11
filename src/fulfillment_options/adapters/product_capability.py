@@ -114,6 +114,10 @@ class JsonProductCapabilityClient:
             await asyncio.sleep(self._simulated_delay_seconds)
         try:
             return self._catalog_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise DependencyInvalidResponseError(
+                "Product Capability API returned non-UTF-8 bytes."
+            ) from exc
         except OSError as exc:
             raise DependencyTechnicalError(
                 f"Failed to read product capability catalog: {self._catalog_path.name}"

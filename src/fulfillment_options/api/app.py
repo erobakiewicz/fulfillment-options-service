@@ -204,10 +204,21 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @fastapi_app.post("/v1/fulfillment/options")
+    @fastapi_app.post(
+        "/v1/fulfillment/options",
+        operation_id="evaluateFulfillmentOptions",
+        response_model=FulfillmentOptionsResponse,
+        responses={
+            409: {"model": ErrorResponse, "description": "Idempotency key payload conflict"},
+            422: {"model": ErrorResponse, "description": "Validation error or unknown product"},
+            500: {"model": ErrorResponse, "description": "Unexpected internal error"},
+            503: {"model": ErrorResponse, "description": "Product Capability API unavailable"},
+        },
+    )
     async def evaluate_fulfillment_options(
         payload: FulfillmentOptionsRequest,
         request: Request,
+        _x_correlation_id: str | None = Header(default=None, alias=CORRELATION_ID_HEADER),
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> JSONResponse:
         correlation_id = _get_correlation_id(request)
