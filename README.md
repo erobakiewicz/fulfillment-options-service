@@ -122,7 +122,7 @@ Lightweight layered structure (`api` -> `domain` <- `adapters`) kept flat across
 ```text
 src/fulfillment_options/
 ├── domain.py             # Pure Python models, exceptions, ProductCapabilityClient Protocol, rules
-├── adapters.py           # Offline JSON Product Capability client (+ FaultMode) & LRU+TTL idempotency store
+├── adapters.py           # Offline JSON Product Capability client (+ retry/bulkhead wrapper) & LRU+TTL idempotency store
 ├── product_catalog.json  # Local fixture catalog (P-100..P-500)
 ├── schemas.py            # Pydantic v2 HTTP DTOs (extra="forbid", strict int, canonical hash)
 └── api.py                # FastAPI app factory, middleware, error handlers, structlog & OTel wiring
@@ -151,11 +151,13 @@ Full requirements, HTTP schema, and trade-off analyses are maintained as first-c
 
 To stay lean, deterministic, and offline-runnable (no database/broker/collector required):
 
-1. **Simulated Product Capability Client**: Backed by local JSON + injectable `FaultMode` (`NONE`, `TIMEOUT`, `TECHNICAL_ERROR`, `INVALID_RESPONSE`).
-   - *Production next step*: Implement `ProductCapabilityClient` using a pooled `httpx.AsyncClient` with strict connect/read timeouts, bounded retries with jitter, a circuit breaker, and optional short-TTL caching for non-volatile attributes (`shippingClass`, never live stock `available`).
-2. **In-Memory Idempotency Store**: Bounded LRU + TTL `OrderedDict` scoped to a single process (`max_entries=10_000`, `ttl=300s`).
-   - *Production next step*: Swap the `IdempotencyStore` `Protocol` implementation to Redis (`SET NX EX`) or PostgreSQL for multi-replica consistency, including in-flight lock handling for concurrent identical requests.
+1. **Simulated Product Capability Client**: Backed by local JSON + injectable `FaultMode` (`NONE`, `TIMEOUT`, `TECHNICAL_ERROR`, `INVALID_RESPONSE`), wrapped in `ResilientProductCapabilityClient` (bounded exponential backoff with jitter on transient timeouts/5xx + `asyncio.Semaphore` concurrency bulkhead; never retries invalid schemas).
+   - *Production next step*: Swap the inner client to a pooled `httpx.AsyncClient` with strict connect/read timeouts and a circuit breaker. Add read-through caching with anti-oversell guardrails: cache static catalog attributes (`shippingClass`, `expressEligible`, `lockerEligible`) with TTL + stale-on-error, but **never serve stale `available=true` for live warehouse stock** (fail closed `503`, consume an event-driven stock projection, or pair a very short TTL with an authoritative stock reservation check at order placement).
+2. **In-Memory & Inline Idempotency**: Bounded LRU + TTL `OrderedDict` scoped to a single process (`max_entries=10_000`, `ttl=300s`), handled inline in the single endpoint to avoid abstraction for one caller.
+   - *Production next step*: Swap the `IdempotencyStore` `Protocol` to Redis (`SET NX EX`) or PostgreSQL (with in-flight locking), and once more endpoints are added, move idempotency out of route handlers via a custom FastAPI `APIRoute` (preferred), endpoint decorator, or ASGI middleware keyed by `(method, path, key)`.
 3. **Observability Exporter**: Defaults to `OTEL_EXPORTER=none` (or `console` for local inspection) so no external collector is needed.
    - *Production next step*: Wire `OTLPSpanExporter` to an OpenTelemetry Collector and add Prometheus/OTel metrics (request latency histograms, dependency error rates, method availability counters).
 4. **Security & Traffic Governance**: Safe header validation, `extra="forbid"`, non-root container user, and sanitized `500` responses are built in.
    - *Production next step*: Add service-to-service authentication (mTLS / JWT), rate limiting at the API gateway, and country-specific shipping rules (already accommodated by `destinationCountry` in the domain model).
+5. **Flat Module Layout**: Domain models, exceptions, `Protocol`, and business rules stay together in `domain.py` (~230 lines) to avoid premature file splitting.
+   - *Production next step*: As the service grows (e.g., country rules or additional delivery methods), split by role into a `domain/` package (`models.py` for types/exceptions/ports, `service.py` for rules and orchestration).

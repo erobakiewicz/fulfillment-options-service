@@ -9,21 +9,21 @@ Determine which delivery methods (`STANDARD`, `EXPRESS`, `LOCKER`) are available
 
 ## 2. Functional Requirements
 
-| ID | Area | Requirement |
-| --- | --- | --- |
-| **FR-1** | Endpoint | `POST /v1/fulfillment/options` accepts `{market, destinationCountry, items}`; reject unknown fields (`422`). |
-| **FR-2** | Validation | `market`: 1..32 trimmed chars (`^\S(.*\S)?$`), uppercased. `destinationCountry`: `^[A-Za-z]{2}$`, uppercased. `items`: 1..100 entries, `productId` 1..64 trimmed chars, `quantity` strict int `1..10000`. |
-| **FR-3** | Aggregation | Sum quantities for duplicate `productId` entries and query Product Capability API once per unique ID. |
-| **FR-4** | Lookup | Fetch `{productId, available, expressEligible, lockerEligible, shippingClass}` (`STANDARD` \| `BULKY`) for all unique IDs. |
-| **FR-5** | Unknown SKU | Missing `productId` -> `422 Unprocessable Entity` (`PRODUCT_NOT_FOUND`) listing missing IDs. |
-| **FR-6** | Dependency Failure | Fail closed on timeout, technical error, or invalid payload -> `503 Service Unavailable` (`DEPENDENCY_TIMEOUT`, `DEPENDENCY_ERROR`, `DEPENDENCY_INVALID_RESPONSE`) with `correlationId` (see `ADR-1`). |
-| **FR-7** | Availability Gate | If any product has `available = false` -> `200 OK`, `processable: false`, `availableMethods: []`, all 3 methods unavailable with `PRODUCT_UNAVAILABLE` and affected `productIds`. |
-| **FR-8** | `STANDARD` | Available whenever all products have `available = true`. |
-| **FR-9** | `EXPRESS` | Available iff all products are available, `market` is `ALPHA` or `BETA`, and all products have `expressEligible = true`; else report all violated reasons (`MARKET_NOT_ELIGIBLE`, `PRODUCT_NOT_EXPRESS_ELIGIBLE`). |
-| **FR-10** | `LOCKER` | Available iff all products are available, all have `lockerEligible = true`, none is `BULKY`, and total cart quantity `<= 4`; else report all violated reasons (`PRODUCT_NOT_LOCKER_ELIGIBLE`, `BULKY_PRODUCT_IN_CART`, `LOCKER_ITEM_LIMIT_EXCEEDED`). |
-| **FR-11** | Ordering | Deterministic order: methods as `STANDARD`, `EXPRESS`, `LOCKER`; `productIds` sorted ascending. |
-| **FR-12** | Correlation ID | Accept optional `X-Correlation-ID` (`^[A-Za-z0-9._-]{1,128}$`), else generate UUIDv4; echo in response header and JSON `correlationId` for all responses. |
-| **FR-13** | Idempotency | Optional `Idempotency-Key` (`^\S{1,128}$`) caches `200 OK` by normalized payload hash (in-memory TTL 300s): exact replay returns `200` + `Idempotent-Replayed: true`; payload mismatch returns `409` (`IDEMPOTENCY_KEY_CONFLICT`); never cache `4xx`/`5xx`. |
+| ID        | Area               | Requirement                                                                                                                                                                                                                                                 |
+| --------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **FR-1**  | Endpoint           | `POST /v1/fulfillment/options` accepts `{market, destinationCountry, items}`; reject unknown fields (`422`).                                                                                                                                                |
+| **FR-2**  | Validation         | `market`: 1..32 trimmed chars (`^\S(.*\S)?$`), uppercased. `destinationCountry`: `^[A-Za-z]{2}$`, uppercased. `items`: 1..100 entries, `productId` 1..64 trimmed chars, `quantity` strict int `1..10000`.                                                   |
+| **FR-3**  | Aggregation        | Sum quantities for duplicate `productId` entries and query Product Capability API once per unique ID.                                                                                                                                                       |
+| **FR-4**  | Lookup             | Fetch `{productId, available, expressEligible, lockerEligible, shippingClass}` (`STANDARD` | `BULKY`) for all unique IDs.                                                                                                                                   |
+| **FR-5**  | Unknown SKU        | Missing `productId` -> `422 Unprocessable Entity` (`PRODUCT_NOT_FOUND`) listing missing IDs.                                                                                                                                                                |
+| **FR-6**  | Dependency Failure | Fail closed on timeout, technical error, or invalid payload -> `503 Service Unavailable` (`DEPENDENCY_TIMEOUT`, `DEPENDENCY_ERROR`, `DEPENDENCY_INVALID_RESPONSE`) with `correlationId` (see `ADR-1`).                                                      |
+| **FR-7**  | Availability Gate  | If any product has `available = false` -> `200 OK`, `processable: false`, `availableMethods: []`, all 3 methods unavailable with `PRODUCT_UNAVAILABLE` and affected `productIds`.                                                                           |
+| **FR-8**  | `STANDARD`         | Available whenever all products have `available = true`.                                                                                                                                                                                                    |
+| **FR-9**  | `EXPRESS`          | Available if all products are available, `market` is `ALPHA` or `BETA`, and all products have `expressEligible = true`; else report all violated reasons (`MARKET_NOT_ELIGIBLE`, `PRODUCT_NOT_EXPRESS_ELIGIBLE`).                                           |
+| **FR-10** | `LOCKER`           | Available if all products are available, all have `lockerEligible = true`, none is `BULKY`, and total cart quantity `<= 4`; else report all violated reasons (`PRODUCT_NOT_LOCKER_ELIGIBLE`, `BULKY_PRODUCT_IN_CART`, `LOCKER_ITEM_LIMIT_EXCEEDED`).        |
+| **FR-11** | Ordering           | Deterministic order: methods as `STANDARD`, `EXPRESS`, `LOCKER`; `productIds` sorted ascending.                                                                                                                                                             |
+| **FR-12** | Correlation ID     | Accept optional `X-Correlation-ID` (`^[A-Za-z0-9._-]{1,128}$`), else generate UUIDv4; echo in response header and JSON `correlationId` for all responses.                                                                                                   |
+| **FR-13** | Idempotency        | Optional `Idempotency-Key` (`^\S{1,128}$`) caches `200 OK` by normalized payload hash (in-memory TTL 300s): exact replay returns `200` + `Idempotent-Replayed: true`; payload mismatch returns `409` (`IDEMPOTENCY_KEY_CONFLICT`); never cache `4xx`/`5xx`. |
 
 ## 3. Non-Functional Requirements
 
@@ -68,8 +68,8 @@ Formal HTTP contract: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1.0).
 
 ## 6. Key Assumptions
 
-1. **Fail-closed on upstream failure (`ADR-1`)**: Return `503` rather than degraded `200` to avoid promising unavailable or illegal shipping methods.
+1. **Fail-closed on upstream failure (**`ADR-1`**)**: Return `503` rather than degraded `200` to avoid promising unavailable or illegal shipping methods.
 2. **Locker item limit = sum of quantities**: Physical locker capacity depends on total item count, not distinct SKUs; duplicate `productId` lines are summed.
 3. **Business outcome vs client error**: `available = false` returns `200` (`processable: false`); unknown `productId` returns `422` (`PRODUCT_NOT_FOUND`).
 4. **Markets & countries**: Only `ALPHA` and `BETA` support `EXPRESS` (other valid markets are accepted without `EXPRESS`); `destinationCountry` is validated and passed to domain for future country rules.
-5. **Single-process idempotency (`ADR-4`)**: In-memory TTL store avoids a DB/Redis dependency; production multi-replica scaling swaps in Redis/DB.
+5. **Single-process idempotency (**`ADR-4`**)**: In-memory TTL store avoids a DB/Redis dependency; production multi-replica scaling swaps in Redis/DB.

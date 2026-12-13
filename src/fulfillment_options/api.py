@@ -27,6 +27,7 @@ from fulfillment_options.adapters import (
     IdempotencyRecord,
     InMemoryIdempotencyStore,
     JsonProductCapabilityClient,
+    ResilientProductCapabilityClient,
 )
 from fulfillment_options.domain import (
     DependencyError,
@@ -196,7 +197,8 @@ def create_app(
 ) -> FastAPI:
     """Create and wire the FastAPI application instance."""
     configure_logging()
-    service = FulfillmentService(capability_client or JsonProductCapabilityClient())
+    client = capability_client or ResilientProductCapabilityClient(JsonProductCapabilityClient())
+    service = FulfillmentService(client)
     store = idempotency_store or InMemoryIdempotencyStore()
 
     fastapi_app = FastAPI(title="Fulfillment Options Service", version="0.1.0")

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -18,6 +19,7 @@ from fulfillment_options.domain import (
     DependencyTechnicalError,
     DependencyTimeoutError,
     ProductCapability,
+    ProductCapabilityClient,
     ShippingClass,
 )
 
@@ -128,6 +130,53 @@ class JsonProductCapabilityClient:
             ) from exc
 
         return {pid: catalog[pid] for pid in product_ids if pid in catalog}
+
+
+_RETRYABLE_ERRORS = (DependencyTimeoutError, DependencyTechnicalError)
+
+
+def _default_jitter() -> float:
+    """Return a uniform jitter multiplier in [0.5, 1.5]."""
+    return 0.5 + (secrets.randbelow(1001) / 1000.0)
+
+
+class ResilientProductCapabilityClient:
+    """Wrapper adding bounded backoff+jitter retries and a semaphore bulkhead."""
+
+    def __init__(
+        self,
+        inner: ProductCapabilityClient,
+        *,
+        max_retries: int = 2,
+        base_delay_seconds: float = 0.05,
+        max_concurrent: int = 20,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = _default_jitter,
+    ) -> None:
+        self._inner = inner
+        self._max_retries = max_retries
+        self._base_delay_seconds = base_delay_seconds
+        self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._sleep = sleep
+        self._jitter = jitter
+
+    async def get_capabilities(
+        self,
+        product_ids: Sequence[str],
+    ) -> Mapping[str, ProductCapability]:
+        """Fetch capabilities with bulkhead concurrency cap and bounded transient retries."""
+        attempt = 0
+        while True:
+            try:
+                async with self._semaphore:
+                    return await self._inner.get_capabilities(product_ids)
+            except _RETRYABLE_ERRORS:
+                if attempt >= self._max_retries:
+                    raise
+                # Release bulkhead slot before sleeping so retries do not starve other callers.
+                delay = self._base_delay_seconds * (2**attempt) * self._jitter()
+                attempt += 1
+                await self._sleep(delay)
 
 
 @dataclass(frozen=True, slots=True)

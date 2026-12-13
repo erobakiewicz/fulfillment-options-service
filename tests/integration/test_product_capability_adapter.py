@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from fulfillment_options.adapters import (
     IdempotencyRecord,
     InMemoryIdempotencyStore,
     JsonProductCapabilityClient,
+    ResilientProductCapabilityClient,
 )
 from fulfillment_options.domain import (
     CartItem,
@@ -23,6 +26,7 @@ from fulfillment_options.domain import (
     FulfillmentMethod,
     FulfillmentRequest,
     FulfillmentService,
+    ProductCapability,
     ProductCapabilityClient,
     ProductNotFoundError,
     ShippingClass,
@@ -261,6 +265,132 @@ def test_idempotency_store_evicts_least_recently_used_entry() -> None:
     assert store.get("k2") is None
     assert store.get("k1") is not None
     assert store.get("k3") is not None
+
+
+class _FlakyCapabilityClient:
+    """Deterministic stub failing for the first N calls, optionally tracking concurrency."""
+
+    def __init__(
+        self,
+        failures: Sequence[Exception] = (),
+        *,
+        delay_seconds: float = 0.0,
+    ) -> None:
+        self._failures = list(failures)
+        self._delay_seconds = delay_seconds
+        self.calls = 0
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def get_capabilities(
+        self,
+        product_ids: Sequence[str],
+    ) -> Mapping[str, ProductCapability]:
+        self.calls += 1
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            if self._delay_seconds > 0:
+                await asyncio.sleep(self._delay_seconds)
+            if self._failures:
+                raise self._failures.pop(0)
+            return {
+                pid: ProductCapability(
+                    product_id=pid,
+                    available=True,
+                    express_eligible=True,
+                    locker_eligible=True,
+                    shipping_class=ShippingClass.STANDARD,
+                )
+                for pid in product_ids
+            }
+        finally:
+            self.in_flight -= 1
+
+
+@pytest.mark.integration
+async def test_resilient_client_retries_transient_timeout_with_jittered_backoff() -> None:
+    """FR-6 / SC-11: Transient timeout recovers on retry with jittered backoff."""
+    inner = _FlakyCapabilityClient(failures=[DependencyTimeoutError("transient timeout")])
+    delays: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    client = ResilientProductCapabilityClient(
+        inner,
+        max_retries=2,
+        base_delay_seconds=0.1,
+        sleep=record_sleep,
+    )
+
+    result = await client.get_capabilities(["P-100"])
+
+    assert "P-100" in result
+    assert inner.calls == 2
+    assert len(delays) == 1
+    assert 0.05 <= delays[0] <= 0.15
+
+
+@pytest.mark.integration
+async def test_resilient_client_exhausts_retries_with_exponential_backoff() -> None:
+    """FR-6 / SC-12: Persistent technical error stops after max_retries and re-raises."""
+    inner = _FlakyCapabilityClient(
+        failures=[
+            DependencyTechnicalError("503 #1"),
+            DependencyTechnicalError("503 #2"),
+            DependencyTechnicalError("503 #3"),
+        ]
+    )
+    delays: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    client = ResilientProductCapabilityClient(
+        inner,
+        max_retries=2,
+        base_delay_seconds=0.1,
+        sleep=record_sleep,
+        jitter=lambda: 1.0,
+    )
+
+    with pytest.raises(DependencyTechnicalError):
+        await client.get_capabilities(["P-100"])
+
+    assert inner.calls == 3
+    assert delays == pytest.approx([0.1, 0.2])
+
+
+@pytest.mark.integration
+async def test_resilient_client_does_not_retry_invalid_response() -> None:
+    """FR-6 / SC-13: Invalid upstream payload fails fast without retrying."""
+    inner = _FlakyCapabilityClient(failures=[DependencyInvalidResponseError("bad schema")])
+    delays: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    client = ResilientProductCapabilityClient(inner, max_retries=2, sleep=record_sleep)
+
+    with pytest.raises(DependencyInvalidResponseError):
+        await client.get_capabilities(["P-100"])
+
+    assert inner.calls == 1
+    assert delays == []
+
+
+@pytest.mark.integration
+async def test_resilient_client_bulkhead_caps_concurrent_upstream_calls() -> None:
+    """Bulkhead semaphore limits concurrent in-flight upstream calls."""
+    inner = _FlakyCapabilityClient(delay_seconds=0.02)
+    client = ResilientProductCapabilityClient(inner, max_concurrent=2)
+
+    results = await asyncio.gather(*(client.get_capabilities(["P-100"]) for _ in range(6)))
+
+    assert len(results) == 6
+    assert inner.calls == 6
+    assert inner.max_in_flight == 2
 
 
 @pytest.mark.integration
