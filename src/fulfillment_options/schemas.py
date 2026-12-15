@@ -1,11 +1,9 @@
 """Pydantic v2 HTTP request/response DTOs matching openapi.yaml."""
 
-from __future__ import annotations
-
 import hashlib
 import json
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
@@ -104,7 +102,7 @@ class FulfillmentOptionsResponse(BaseModel):
         cls,
         evaluation: FulfillmentEvaluation,
         correlation_id: str,
-    ) -> FulfillmentOptionsResponse:
+    ) -> Self:
         return cls(
             correlationId=correlation_id,
             processable=evaluation.processable,

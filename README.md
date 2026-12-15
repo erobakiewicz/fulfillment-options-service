@@ -128,22 +128,24 @@ src/fulfillment_options/
 └── api.py                # FastAPI app factory, middleware, error handlers, structlog & OTel wiring
 ```
 
+[API Sequence Diagram](api_seq_diagram.png)
+
 ---
 
 ## Key Engineering Decisions & Specifications
 
 Full requirements, HTTP schema, and trade-off analyses are maintained as first-class repository artifacts:
 
-- **[`SPEC.md`](SPEC.md)** — Numbered functional/non-functional requirements (`FR-1..FR-13`, `NFR-1..NFR-6`), scenarios (`SC-1..SC-14`), acceptance criteria, and explicit assumptions.
-- **[`openapi.yaml`](openapi.yaml)** — Contract-first OpenAPI 3.1.0 specification validated against live HTTP responses in `tests/api/test_openapi_contract.py`.
-- **[`ADR.md`](ADR.md)** — Architecture Decision Records covering:
+- [`SPEC.md`](SPEC.md) — Numbered functional/non-functional requirements (`FR-1..FR-13`, `NFR-1..NFR-6`), scenarios (`SC-1..SC-14`), acceptance criteria, and explicit assumptions.
+- [`openapi.yaml`](openapi.yaml) — Contract-first OpenAPI 3.1.0 specification validated against live HTTP responses in `tests/api/test_openapi_contract.py`.
+- [`ADR.md`](ADR.md) — Architecture Decision Records covering:
   - **ADR-1**: Fail-closed `503 Service Unavailable` (`DEPENDENCY_TIMEOUT`, `DEPENDENCY_ERROR`, `DEPENDENCY_INVALID_RESPONSE`) on Product Capability API failures to prevent invalid checkout promises.
   - **ADR-2**: Lightweight layered architecture with Python `Protocol` ports.
   - **ADR-3**: FastAPI + Pydantic v2 + `uv` toolchain.
   - **ADR-4**: Log-injection-safe `X-Correlation-ID` propagation & in-memory TTL `Idempotency-Key` handling.
   - **ADR-5**: `structlog` JSON logging + zero-collector-required OpenTelemetry instrumentation.
-- **[`AI_USAGE.md`](AI_USAGE.md)** — Transparent log of AI tooling, TDD verification gates, rejected AI suggestions, and data security practices.
-- **[`AGENTS.md`](AGENTS.md)** — Project guardrails governing AI-assisted development in this repository.
+- [`AI_USAGE.md`](AI_USAGE.md) — Transparent log of AI tooling, TDD verification gates, rejected AI suggestions, and data security practices.
+- [`AGENTS.md`](AGENTS.md) — Project guardrails governing AI-assisted development in this repository.
 
 ---
 
@@ -151,8 +153,8 @@ Full requirements, HTTP schema, and trade-off analyses are maintained as first-c
 
 To stay lean, deterministic, and offline-runnable (no database/broker/collector required):
 
-1. **Simulated Product Capability Client**: Backed by local JSON + injectable `FaultMode` (`NONE`, `TIMEOUT`, `TECHNICAL_ERROR`, `INVALID_RESPONSE`), wrapped in `ResilientProductCapabilityClient` (bounded exponential backoff with jitter on transient timeouts/5xx + `asyncio.Semaphore` concurrency bulkhead; never retries invalid schemas).
-   - *Production next step*: Swap the inner client to a pooled `httpx.AsyncClient` with strict connect/read timeouts and a circuit breaker. Add read-through caching with anti-oversell guardrails: cache static catalog attributes (`shippingClass`, `expressEligible`, `lockerEligible`) with TTL + stale-on-error, but **never serve stale `available=true` for live warehouse stock** (fail closed `503`, consume an event-driven stock projection, or pair a very short TTL with an authoritative stock reservation check at order placement).
+1. **Simulated Product Capability Client**: Backed by local JSON + injectable `FaultMode` (`NONE`, `TIMEOUT`, `TECHNICAL_ERROR`, `INVALID_RESPONSE`), wrapped in `ResilientProductCapabilityClient` (bounded exponential backoff with jitter on transient timeouts/5xx + `asyncio.Semaphore` concurrency bulkhead; never retries invalid schemas).ava
+   - *Production next step*: Swap the inner client to a pooled `httpx.AsyncClient` with strict connect/read timeouts and a circuit breaker. Add read-through caching with anti-oversell guardrails: cache static catalog attributes (`shippingClass`, `expressEligible`, `lockerEligible`) with TTL + stale-on-error, but **never serve stale** `available=true` **for live warehouse stock** (fail closed `503`, consume an event-driven stock projection, or pair a very short TTL with an authoritative stock reservation check at order placement).
 2. **In-Memory & Inline Idempotency**: Bounded LRU + TTL `OrderedDict` scoped to a single process (`max_entries=10_000`, `ttl=300s`), handled inline in the single endpoint to avoid abstraction for one caller.
    - *Production next step*: Swap the `IdempotencyStore` `Protocol` to Redis (`SET NX EX`) or PostgreSQL (with in-flight locking), and once more endpoints are added, move idempotency out of route handlers via a custom FastAPI `APIRoute` (preferred), endpoint decorator, or ASGI middleware keyed by `(method, path, key)`.
 3. **Observability Exporter**: Defaults to `OTEL_EXPORTER=none` (or `console` for local inspection) so no external collector is needed.

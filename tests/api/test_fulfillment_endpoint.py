@@ -1,7 +1,5 @@
 """API endpoint, header, idempotency, logging, and tracing tests (Phase 4 — TDD Red)."""
 
-from __future__ import annotations
-
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any

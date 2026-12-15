@@ -1,7 +1,5 @@
 """Unit tests for pure domain fulfillment evaluation rules (Phase 2 — TDD Red)."""
 
-from __future__ import annotations
-
 import ast
 from collections.abc import Mapping, Sequence
 from pathlib import Path

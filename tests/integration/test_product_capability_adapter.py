@@ -1,7 +1,5 @@
 """Integration tests for JsonProductCapabilityClient and domain wiring (Phase 3 — TDD Red)."""
 
-from __future__ import annotations
-
 import ast
 import asyncio
 import json

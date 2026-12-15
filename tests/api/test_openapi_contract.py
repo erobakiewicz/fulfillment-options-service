@@ -1,7 +1,5 @@
 """Contract conformance tests validating live API responses against openapi.yaml (AC-2, NFR-5)."""
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 

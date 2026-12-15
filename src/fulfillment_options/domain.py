@@ -1,7 +1,5 @@
 """Pure domain models, exceptions, capability port, and fulfillment rules (zero HTTP imports)."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum

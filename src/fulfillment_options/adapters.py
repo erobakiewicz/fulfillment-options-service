@@ -1,7 +1,5 @@
 """Offline Product Capability JSON adapter and in-memory TTL idempotency store."""
 
-from __future__ import annotations
-
 import asyncio
 import secrets
 import time
