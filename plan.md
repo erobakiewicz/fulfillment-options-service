@@ -1,5 +1,7 @@
 
 
+## NOTE: This file contains my initial pre-plan and pre build notes and "raw" inital analysis of the implementation. I decided to include it in repository for review of the thought process purposes. It contains possible errors and discrepancies and it doesn't reflect 100% the final implementation.
+
 ## Main goal
 
 Create a small API service that evaluate which fulfillment (delivery) methods are avaiable for carts.
@@ -7,7 +9,7 @@ Two main funtionalities are: API endpoint EvaluateFulfillmentOptions which retur
 
 ## Requirements
 
-# Functional
+### Functional
 
 Fulfillment method evaluation (main functionality) - determin which methods are available to fulfull a specific cart based on market, country of delivery, cart content (products). Secondary goal is to determin which methods are unavailable and why.
 
@@ -27,7 +29,7 @@ Idempotency key - request deduplication should be handled via Idempotency-Key he
 
 Dependency 'Product Capability API' failure behavior - define how product capability service handles failure: timeout, invalid response, technical error.
 
-# Non functional
+### Non functional
 
 Python version more or equal to 3.11.
 
@@ -57,7 +59,7 @@ Product list has to be validated in Product Capability API service for market, d
 
 Aggregation of product properties - all or nothing logic -  is done through iteration over all products in the cart and validation of ALL of them against business criteria for fulfillment types. If ANY product do not meet given criteria the cart do no meet that criteria e.g. if any product is not in stock then cart cannot be processed, if any product is not eligible for express delivery cart is not eligibile for express delivery.
 
-# REQUEST example
+### REQUEST example
 
 {
    "market":"ALPHA", 
@@ -75,7 +77,7 @@ Aggregation of product properties - all or nothing logic -  is done through iter
 }
 
 
-# RESPONSE example
+### RESPONSE example
 
 {
    "processable":true,
@@ -92,15 +94,15 @@ Aggregation of product properties - all or nothing logic -  is done through iter
 
 ## Architectual decisions
 
-# TDD
+### TDD
 Implementation should be divided in phases and each phase should be developed in two stages: red and green for testing. Red meaning we have all required tests failing(no code implemented) and green meaning we have all required tests passing (code implemented).
 
 Do not implement DDD - to much overhead and boiler plate code to define repositories, ports adapters, infrastructure for one endpoint with probably one domain. We will use minimalistic DDD version with domain boudries defined and any externalities comunicating via DTOs or being used as adapters (e.g. adapter for external API).
 
-# SDD
+### SDD
 An initial plan should be refined through iterations with AI agent in a planning mode. The result should be not only divided into stages plan but also guardrails and technical limitations for how it should be implemented including: SPEC.md, AGENTS.md, ADR.md and AI_USAGE.md.
 
-# Separation of HTTP, domain logic and Aapters
+### Separation of HTTP, domain logic and Aapters
 
 We will have three separate layers of our application: HTTP, domain logic and adapters. The domains should not leak into eachother for comunication we use: DTOs, dataclasses (frozen).
 
@@ -123,7 +125,7 @@ Product Capability API service should work per cart not per product. The service
 4) if other fulfillment mehtods are available using business rules against cart properties and aggrageted cart items/products properties
 5) return Product Capability API service DTO with data: processable: bool, available methods: list[methods], unavailable methods: list[methods]
 
-Product Capability API request 
+### Product Capability API request 
 
 {
    "market":"ALFA",
@@ -141,7 +143,7 @@ Product Capability API request
 }
 
 
-Product Capability API response
+### Product Capability API response
 
 {
    "productId":"P-100",

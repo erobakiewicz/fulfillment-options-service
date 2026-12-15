@@ -4,6 +4,8 @@ HTTP microservice determining available order fulfillment methods (`STANDARD`, `
 
 Built with **Spec-Driven Development (SDD)** and **strict Red-Green-Refactor TDD** — every requirement in [`SPEC.md`](SPEC.md) is traced to automated unit, integration, API, and OpenAPI contract tests.
 
+NOTE: [`plan.md`](plan.md) contains my initial pre-plan and pre build notes and "raw" inital analysis of the implementation. I decided to include it in repository for review of the thought process purposes. It contains possible errors and discrepancies and it doesn't reflect 100% the final implementation.
+
 ---
 
 ## Quickstart (< 2 Minutes)
